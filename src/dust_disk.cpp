@@ -2898,8 +2898,17 @@ void DustDisk::UpdateDustDiskFragOn()
             dt = std :: min(dt_adv_gas , dt);
             dt = std :: min(dt_Esrc,dt);
             dt = std :: min(dt_gain_global, dt);
+
+            double dt_grow = 1.0e100;
+            for (int i = nr_s; i < nr_e; ++i) {
+                double sig_solid = 0.0;
+                for (int j = 0; j < nbin; ++j) sig_solid += sigmad_active[i][j];
+                double eps = sig_solid / sigmag_[i];
+                if (eps > 0.0) dt_grow = std::min(dt_grow, 1.0/(eps*Omega_[i]));
+            }
+            dt = std::min(dt,dt_grow);
+            
             dt = cfl_ * std :: min(dt,t_mag);
-            dt = std :: min(dt, 1.0/Omega_[nr_s]);
 
             if (dt_tot + dt > DeltaT)
             {
