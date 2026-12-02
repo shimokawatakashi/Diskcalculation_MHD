@@ -2899,6 +2899,8 @@ void DustDisk::UpdateDustDiskFragOn()
             dt = std :: min(dt_Esrc,dt);
             dt = std :: min(dt_gain_global, dt);
             dt = cfl_ * std :: min(dt,t_mag);
+            // dt <= 1/Omega(r_in) : 内側境界 (r_in = r_cen_[nr_s]) のケプラー角速度の逆数を上限にする
+            dt = std :: min(dt, 1.0/Omega_[nr_s]);
 
             if (dt_tot + dt > DeltaT)
             {
@@ -3249,7 +3251,9 @@ void DustDisk::UpdateNoGrowthDustDisk()
         dt = std :: min(dt_wind , dt);
         dt = std :: min(dt_adv_gas , dt);
         dt = cfl_ * std :: min(dt,t_mag);
-        
+        // dt <= 1/Omega(r_in) : 内側境界 (r_in = r_cen_[nr_s]) のケプラー角速度の逆数を上限にする
+        dt = std :: min(dt, 1.0/Omega_[nr_s]);
+
         if (dt > 1.0*SOLAR_YEAR)
         {
             dt = 1.0*SOLAR_YEAR;
