@@ -2756,8 +2756,8 @@ void DustDisk::UpdateDustDiskFragOn()
         // if(time_count < 1.0e5){DeltaT = 1.0e3*SOLAR_YEAR;}
         // else if(time_count < 1.0e6){DeltaT = 1.0e4*SOLAR_YEAR;}
         // else{DeltaT = 1.0e5*SOLAR_YEAR;}
-        if(time_count < 1.0e4){DeltaT = 1.0e2*SOLAR_YEAR;}
-        else if(time_count < 1.0e5){DeltaT = 1.0e3*SOLAR_YEAR;}
+        if(time_count < 1.0e4){DeltaT = 5.0e2*SOLAR_YEAR;}
+        else if(time_count < 1.0e5){DeltaT = 5.0e3*SOLAR_YEAR;}
         else{DeltaT = 1.0e4*SOLAR_YEAR;}
 
         if(t+DeltaT > time_end){DeltaT = time_end-t;}
