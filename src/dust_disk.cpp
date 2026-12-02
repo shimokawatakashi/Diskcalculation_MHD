@@ -2826,7 +2826,7 @@ void DustDisk::UpdateDustDiskFragOn()
             if(on_thermal_ == true){
                 eng.SetDiskParameter(r_cen_,sigmag_,T_,T_irr,T_irr4,Omega_,dsigmagdt_w,alpha_MRI,alpha_phiz);
                 eng.SetMagneticField(B_,dB_dr_,eta_total);
-                // dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
+                dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
                 eng.GetTemperature(T_);
                 // eng.GetTemperature_Initialization(T_);
             }
@@ -2899,16 +2899,16 @@ void DustDisk::UpdateDustDiskFragOn()
             dt = std :: min(dt_Esrc,dt);
             dt = std :: min(dt_gain_global, dt);
 
-            double dt_grow = 1.0e100;
-            for (int i = nr_s; i < nr_e; ++i) {
-                // skip cells whose gas is at the floor (1e-4 g/cm^2): eps there is an artifact of the floor
-                if (sigmag_[i] <= 1.0e-4) continue;
-                double sig_solid = 0.0;
-                for (int j = 0; j < nbin; ++j) sig_solid += sigmad_active[i][j];
-                double eps = sig_solid / sigmag_[i];
-                if (eps > 0.0) dt_grow = std::min(dt_grow, 1.0/(eps*Omega_[i]));
-            }
-            dt = std::min(dt,dt_grow);
+            // double dt_grow = 1.0e100;
+            // for (int i = nr_s; i < nr_e; ++i) {
+            //     // skip cells whose gas is at the floor (1e-4 g/cm^2): eps there is an artifact of the floor
+            //     if (sigmag_[i] <= 1.0e-4) continue;
+            //     double sig_solid = 0.0;
+            //     for (int j = 0; j < nbin; ++j) sig_solid += sigmad_active[i][j];
+            //     double eps = sig_solid / sigmag_[i];
+            //     if (eps > 0.0) dt_grow = std::min(dt_grow, 1.0/(eps*Omega_[i]));
+            // }
+            // dt = std::min(dt,dt_grow);
             
             dt = cfl_ * std :: min(dt,t_mag);
 
