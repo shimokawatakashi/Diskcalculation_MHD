@@ -2901,6 +2901,8 @@ void DustDisk::UpdateDustDiskFragOn()
 
             double dt_grow = 1.0e100;
             for (int i = nr_s; i < nr_e; ++i) {
+                // skip cells whose gas is at the floor (1e-4 g/cm^2): eps there is an artifact of the floor
+                if (sigmag_[i] <= 1.0e-4) continue;
                 double sig_solid = 0.0;
                 for (int j = 0; j < nbin; ++j) sig_solid += sigmad_active[i][j];
                 double eps = sig_solid / sigmag_[i];
