@@ -2826,7 +2826,7 @@ void DustDisk::UpdateDustDiskFragOn()
             if(on_thermal_ == true){
                 eng.SetDiskParameter(r_cen_,sigmag_,T_,T_irr,T_irr4,Omega_,dsigmagdt_w,alpha_MRI,alpha_phiz);
                 eng.SetMagneticField(B_,dB_dr_,eta_total);
-                dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
+                // dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
                 eng.GetTemperature(T_);
                 // eng.GetTemperature_Initialization(T_);
             }
@@ -2899,7 +2899,6 @@ void DustDisk::UpdateDustDiskFragOn()
             dt = std :: min(dt_Esrc,dt);
             dt = std :: min(dt_gain_global, dt);
             dt = cfl_ * std :: min(dt,t_mag);
-            // dt <= 1/Omega(r_in) : 内側境界 (r_in = r_cen_[nr_s]) のケプラー角速度の逆数を上限にする
             dt = std :: min(dt, 1.0/Omega_[nr_s]);
 
             if (dt_tot + dt > DeltaT)
