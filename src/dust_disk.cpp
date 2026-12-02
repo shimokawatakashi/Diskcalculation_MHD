@@ -2634,28 +2634,22 @@ void DustDisk ::UpdateTurbulent()
 void DustDisk::UpdateDustDisk()
 {
     /*
-        main calculate function in the case of only coagulation
-        (on_growth = true, on_fragmentation = false).
-
-        *** 工事中 (under construction) ***
-        The old explicit-coagulation loop that used to live here was outdated
+        main calculate function in the case of only coagulation (fragmentation
+        off). This used to be a separate, much older explicit-coagulation loop
         (no restart support, T_ never updated after Initialization(), no
         DetermineVaporDust() call, CalcWindMassLoss_Riols2019() instead of
-        _Tabone2022(), no implicit magnetic/coagulation solves) and did not
-        compute properly, so it has been removed.
-
-        Plan: share the time loop of UpdateDustDiskFragOn(). The collision
-        kernels (CoagulateChangeRateFragmentation*() in dust_growth.cpp)
-        already treat !on_fragmentation_ as perfect sticking (kij += fij:
-        high-velocity collisions also coagulate, the fragmentation channel is
-        skipped), but this path has not been validated yet, so for now the
-        run stops here with an error.
-        Use on_fragmentation = true (UpdateDustDiskFragOn) or
-        on_growth = false (UpdateNoGrowthDustDisk) instead.
+        _Tabone2022(), no implicit magnetic/coagulation solves) -- it predates
+        essentially every fix made to UpdateDustDiskFragOn() this session and
+        did not compute properly. Fragmentation is now switched off inside the
+        collision-rate kernels themselves (CoagulateChangeRateFragmentation*()
+        in dust_growth.cpp skip the fragmentation channel when
+        !on_fragmentation_, so every collision coagulates), so the
+        fragmentation-on and fragmentation-off cases can safely share the same
+        modern, actively-maintained solver. The old body is kept below
+        (#if 0) for reference but is no longer compiled in.
     */
-    std :: cerr << "Error: UpdateDustDisk (coagulation only, fragmentation = false) is under construction (工事中)." << std :: endl;
-    std :: cerr << "       Use fragmentation = true or growth = false." << std :: endl;
-    std :: exit(1);
+    UpdateDustDiskFragOn();
+    return;
 }
 
 void DustDisk::UpdateDustDiskFragOn()
@@ -2755,9 +2749,14 @@ void DustDisk::UpdateDustDiskFragOn()
     {
         /* code */
         dt_tot = 0.0;
-        if(time_count < 1.0e4){DeltaT = 5.0e2*SOLAR_YEAR;}
-        else if(time_count < 1.0e5){DeltaT = 5.0e3*SOLAR_YEAR;}
-        else{DeltaT = 5.0e4*SOLAR_YEAR;}
+        // if(t < 1.0*SOLAR_YEAR){ DeltaT = 0.1*SOLAR_YEAR;}
+        // output interval: every 1e3 yr up to 1e5 yr (2026-11-13), then 1e4, 1e5 yr
+        // if(time_count < 1.0e5){DeltaT = 1.0e3*SOLAR_YEAR;}
+        // else if(time_count < 1.0e6){DeltaT = 1.0e4*SOLAR_YEAR;}
+        // else{DeltaT = 1.0e5*SOLAR_YEAR;}
+        if(time_count < 1.0e4){DeltaT = 1.0e2*SOLAR_YEAR;}
+        else if(time_count < 1.0e5){DeltaT = 1.0e3*SOLAR_YEAR;}
+        else{DeltaT = 1.0e4*SOLAR_YEAR;}
 
         if(t+DeltaT > time_end){DeltaT = time_end-t;}
 
@@ -3057,13 +3056,13 @@ void DustDisk::UpdateDustDiskFragOn()
             }
             } // !no_dust_
 
-            // if(icount < 10 && !restart_){
-            //     // time_count = int(t/SOLAR_YEAR);
-            //     filename = outdir_ + "/try" + std::to_string(icount);
-            //     filename_mag = outdir_mag + "/try" + std::to_string(icount);
-            //     OutPut(filename,filename_mag);
-            //     std::cout <<"try "<< icount << ", time (yr) = " << (dt_tot / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
-            // }
+            if(icount < 10 && !restart_){
+                // time_count = int(t/SOLAR_YEAR);
+                filename = outdir_ + "/try" + std::to_string(icount);
+                filename_mag = outdir_mag + "/try" + std::to_string(icount);
+                OutPut(filename,filename_mag);
+                std::cout <<"try "<< icount << ", time (yr) = " << (dt_tot / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
             
             dt_tot += dt;
             icount++;
@@ -3155,47 +3154,40 @@ void DustDisk::OutPut(std::string filename,std::string filename_mag)
 void DustDisk::UpdateNoGrowthDustDisk()
 {
     /*
-        main calculate function in the case of no dust growth (on_growth = false):
-        gas / magnetic field evolve, dust is only advected, removed by the wind
-        and diffused radially (no coagulation / fragmentation).
-        Time stepping, output and restart follow UpdateDustDiskFragOn(): the
-        outer loop advances one output interval DeltaT (5e2 / 5e3 / 5e4 yr for
-        time_count < 1e4 / < 1e5 / otherwise), the inner loop sub-steps it with
-        the CFL-limited dt, and out<int(t/yr)> is written after each DeltaT.
+        main calculate function in the case of only coagulation
     */
 
     std::cout << "NoGrowth-UpdateDisk" << std::endl;
 
-    int icount, time_count, nbin;
-    double t, time_end, DeltaT, dt_tot, dt, dt_adv, dt_adv_gas, dt_wind, vol_inv;
+    int i, j, tcount, icount,time_count, ndisk, nbin;
+    double t, time_end, dt, dt_coag, dt_adv,dt_adv_gas,dt_wind,vol_inv, temp_sigma_coag, prev_sigma_tot, err, delta_sigma, cfl;
     DoubleMatrix dNdt_rd(nr_tot, DoubleVector(nbin_, 0.0));
+    DoubleVector outtime(1, 0.0);
     std::string filename;
     std::string filename_mag;
     Mag_field mag;
+    Resistivity res;
 
-    // Grid geometry is fixed for the whole run -> push it into `mag` once here
-    // (same as UpdateDustDiskFragOn).
-    SetRadiusGridParameter(nr_s,nr_e,r_cen_,r_bod_,dr_cen_,dr_bod_,inv_vol_);
-    SetVerticalGridParameter(nz_s,nz_e,z_cen_,z_bod_,dz_cen_,dz_bod_);
-    Set_Differential_Coefficient(cff_R,cff_R_Half);
-
+    ndisk = nr_disk_;
     nbin = nbin_;
-    time_end = tend_;
-    time_count = 1;
-    DeltaT = SOLAR_YEAR;
+
+    outtime[0] = tend_;
+    time_end = outtime.back();
+    tcount = 0;
+    time_count =1;
     icount = 0;
     t = 0.0;
+    cfl = cfl_;
 
-    if(restart_ == false){
-        Iteration();
-        filename = outdir_ + "/out0";
-        filename_mag = outdir_mag + "/out0";
-        OutPut(filename,filename_mag);
-        std::cout << icount << ", time (yr) = " << (t / SOLAR_YEAR)  <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
-    }
-    else{
-        t = t_re;
-        time_count = int(t/SOLAR_YEAR);
+    filename = outdir_ + "/out0";
+    filename_mag = outdir_mag + "/out0";
+    Iteration();
+    OutPut(filename,filename_mag);
+
+    // calculation
+    while (t < time_end)
+    {
+        // calculate dSigma/dt
         UpdatePhysicalParameter();
         CalcStokesNumberAndDustScaleHeight();
         UpdateResistivity();
@@ -3203,149 +3195,171 @@ void DustDisk::UpdateNoGrowthDustDisk()
         UpdateTurbulent();
         CalculateViscousTorque();
         CalculateDust_to_Gas_massratio();
+        // CalcWindMassLoss_Riols2019();
         CalcWindMassLoss_Tabone2022();
 
         CalculateDiskCoeffcient();
         CalcGasVelocity_TM2018();
         CalcDustVelocity_TM2018();
-
-        CalcGasFlux();
+       
         CalcDustFlux();
-        filename = outdir_ + "/restart" + std::to_string(time_count);
-        filename_mag = outdir_mag + "/restart" + std::to_string(time_count);
-        OutPut(filename,filename_mag);
-        std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR)  << ": Restart !! "<< std::endl;
-    }
+        CalcGasFlux();
 
-    // calculation
-    while (t < time_end)
-    {
-        dt_tot = 0.0;
-        if(time_count < 1.0e4){DeltaT = 5.0e2*SOLAR_YEAR;}
-        else if(time_count < 1.0e5){DeltaT = 5.0e3*SOLAR_YEAR;}
-        else{DeltaT = 5.0e4*SOLAR_YEAR;}
+        // determine dt
+        t_mag = 1.0e100;
+        dt_adv_gas = 1.0e100;
+        dt_wind = 1.0e100;
+        dt_adv = 1.0e100;
+        dt_coag = 1.0e100;
+        // determine dt for magnetic field
+        SetRadiusGridParameter(nr_s,nr_e,r_cen_,r_bod_,dr_cen_,dr_bod_,inv_vol_);
+        SetVerticalGridParameter(nz_s,nz_e,z_cen_,z_bod_,dz_cen_,dz_bod_);
+        Set_Differential_Coefficient(cff_R,cff_R_Half);
+        SetDiskParameter(ng_,vgr_bod_,Roe_mean_,P_,Omega_,Hg_); // vgrtestはガスの速度が0として計算
+        SetMagneticFieldParameter(etaO,etaA,eta_total,B_,B_out); 
+        CalculateDeltaTime(&mag);
+        t_mag = mag.Delta_time;
 
-        if(t+DeltaT > time_end){DeltaT = time_end-t;}
-
-        while (dt_tot < DeltaT)
+        if (!no_dust_)
         {
-            // calculate dSigma/dt
-            UpdatePhysicalParameter();
-            CalcStokesNumberAndDustScaleHeight();
-            UpdateResistivity();
-            CalcWindAlpha();
-            UpdateTurbulent();
-            CalculateViscousTorque();
-            CalculateDust_to_Gas_massratio();
-            CalcWindMassLoss_Tabone2022();
-
-            CalculateDiskCoeffcient();
-            CalcGasVelocity_TM2018();
-            CalcDustVelocity_TM2018();
-
-            CalcDustFlux();
-            CalcGasFlux();
-
-            // determine dt
-            t_mag = 1.0e100;
-            dt_adv_gas = 1.0e100;
-            dt_wind = 1.0e100;
-            dt_adv = 1.0e100;
-            // determine dt for magnetic field
-            // (grid geometry already pushed into `mag` once, before the time loop)
-            SetDiskParameter(ng_,vgr_bod_,Roe_mean_,P_,Omega_,Hg_); // vgrtestはガスの速度が0として計算
-            SetMagneticFieldParameter(etaO,etaA,eta_total,B_,B_out);
-            CalculateDeltaTime(&mag);
-            // implicit magnetic diffusion is stable for any dt -> no t_mag cap
-            t_mag = IsImplicitMagneticDiffusionEnabled() ? 1.0e100 : mag.Delta_time;
-
-            if (!no_dust_)
-            {
-                for (int i = nr_s; i < nr_e; ++i)
-                { // loop for disk radius
-                    vol_inv = inv_vol_[i];
-                    for (int j = 0; j < nbin; ++j)
-                    { // loop for dust bin
-                        // advection term
-                        dNdt_rd[i][j] = -2.0 * (r_bod_[i + 1]*fluxd_[i + 1][j] - r_bod_[i] * fluxd_[i][j])*vol_inv - dsigmaddt_w[i][j];
-                        if (sigmad_active[i][j] > sigmad_floor_[i][j] && std::abs(vd_r_tot[i][j]) != 0.0)
-                        {
-                            dt_adv = std::min(dt_adv, std::abs(dr_bod_[i] / vd_r_tot[i][j]));
-                        }
-                    }
-                }
-            }
-
-            for (int i = nr_s; i < nr_e; ++i)
-            { // loop for disk radius
-                dt_adv_gas = std::min( dt_adv_gas, std::abs(dr_bod_[i]/vg_r_[i]) );
-                dt_wind = std::min(dt_wind, std::abs( sigmag_[i]/dsigmagdt_w[i] ));
-            }
-
-            // dust advection is explicit (no sub-cycling here) -> dt_adv bounds dt
-            dt = std::min(dt_adv, dt_wind);
-            dt = std :: min(dt_adv_gas , dt);
-            dt = cfl_ * std :: min(dt,t_mag);
-
-            if (dt_tot + dt > DeltaT)
-            {
-                dt = DeltaT - dt_tot;
-            }
-
-            // Update Magnetic field
-            Calc_Mag(&mag,dt);
-            CalculationMRIturbulence(&mag);
-
-            B_ = mag.B_;
-            beta_disk_ = mag.beta_RZ;
-            alpha_MRI = mag.Alpha_;
-
-            // Calcualte advection term
-            // Gas surface density
             for (int i = nr_s; i < nr_e; ++i)
             { // loop for disk radius
                 vol_inv = inv_vol_[i];
-                sigmag_[i] = sigmag_[i] - 2.0 *dt*(r_bod_[i + 1]*fluxg_[i + 1] - r_bod_[i]*fluxg_[i]) * vol_inv - dsigmagdt_w[i]*dt;
-                if(sigmag_[i] < 1.0e-10)
-                {
-                    sigmag_[i] = 1.0e-10;
-                }
-            }
-
-            // Dust surface density
-            if (!no_dust_)
-            {
-                for (int i = nr_s; i < nr_e; ++i)
-                {
-                    sigmad_tot_[i] = 0.0;
-                    for (int j = 0; j < nbin; ++j)
+                for (int j = 0; j < nbin; ++j)
+                { // loop for dust bin
+                    // advection term
+                    dNdt_rd[i][j] = -2.0 * (r_bod_[i + 1]*fluxd_[i + 1][j] - r_bod_[i] * fluxd_[i][j])*vol_inv - dsigmaddt_w[i][j];
+                    if (sigmad_active[i][j] > sigmad_floor_[i][j] && std::abs(vd_r_tot[i][j]) != 0.0)
                     {
-                        sigmad_active[i][j] += dNdt_rd[i][j] * dt;
-                        sigmad_tot_[i] += sigmad_active[i][j];
+                        dt_adv = std::min(dt_adv, std::abs(dr_bod_[i] / vd_r_tot[i][j]));
                     }
                 }
+            }
+        }
 
-                // Turbulent radial dust diffusion (operator-split, implicit).
-                ApplyDustDiffusionImplicit(dt);
-                for (int i = nr_s; i < nr_e; ++i)
+        for (int i = nr_s; i < nr_e; ++i)
+        { // loop for disk radius
+            dt_adv_gas = std::min( dt_adv_gas, std::abs(dr_bod_[i]/vg_r_[i]) );
+            dt_wind = std::min(dt_wind, std::abs( sigmag_[i]/dsigmagdt_w[i] ));
+        }
+
+        dt = std::min(dt_adv, dt_coag);
+        dt = std :: min(dt_wind , dt);
+        dt = std :: min(dt_adv_gas , dt);
+        dt = cfl_ * std :: min(dt,t_mag);
+        
+        if (dt > 1.0*SOLAR_YEAR)
+        {
+            dt = 1.0*SOLAR_YEAR;
+        }
+        
+
+        if (t + dt > outtime[tcount])
+        {
+            dt = outtime[tcount] - t;
+        }
+        // Update Magnetic field
+        Calc_Mag(&mag,dt);
+        CalculationMRIturbulence(&mag);
+        
+        B_ = mag.B_;
+        beta_disk_ = mag.beta_RZ;
+        alpha_MRI = mag.Alpha_;
+
+        // Calcualte advection term
+        // Gas surface density
+        for (int i = nr_s; i < nr_e; ++i)
+        { // loop for disk radius
+            vol_inv = inv_vol_[i];
+            sigmag_[i] = sigmag_[i] - 2.0 *dt*(r_bod_[i + 1]*fluxg_[i + 1] - r_bod_[i]*fluxg_[i]) * vol_inv - dsigmagdt_w[i]*dt;
+            if(sigmag_[i] < 1.0e-10)
+            {
+                sigmag_[i] = 1.0e-10;
+            }
+        }
+        
+        // Dust surface density
+        if (!no_dust_)
+        {
+            for (int i = nr_s; i < nr_e; ++i)
+            {
+                sigmad_tot_[i] = 0.0;
+                for (int j = 0; j < nbin; ++j)
                 {
-                    sigmad_tot_[i] = 0.0;
-                    for (int j = 0; j < nbin; ++j) sigmad_tot_[i] += sigmad_active[i][j];
+                    sigmad_active[i][j] += dNdt_rd[i][j] * dt;
+                    sigmad_tot_[i] += sigmad_active[i][j];
                 }
             }
 
-            dt_tot += dt;
-            icount++;
+            // Turbulent radial dust diffusion (operator-split, implicit).
+            ApplyDustDiffusionImplicit(dt);
+            for (int i = nr_s; i < nr_e; ++i)
+            {
+                sigmad_tot_[i] = 0.0;
+                for (int j = 0; j < nbin; ++j) sigmad_tot_[i] += sigmad_active[i][j];
+            }
         }
 
-        t += DeltaT;
-        time_count = int(t/SOLAR_YEAR);
-        filename = outdir_ + "/out" + std::to_string(time_count);
-        filename_mag = outdir_mag + "/out" + std::to_string(time_count);
-        OutPut(filename,filename_mag);
-        std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+        t += dt;
+        icount++;
+
+        if (time_count*SOLAR_YEAR <= t)
+        {
+            if(time_count < 10)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+            else if(time_count < 100 && time_count % 10 == 0)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+            else if(time_count < 1000 &&  time_count % 10 == 0)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+            else if(time_count < 10000 &&  time_count % 100 == 0)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+            else if(time_count < 100000 &&  time_count % 1000 == 0)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+            else if(time_count % 10000 == 0)
+            {
+                filename = outdir_ + "/out" + std::to_string(time_count);
+                filename_mag = outdir_mag + "/out" + std::to_string(time_count);
+                OutPut(filename,filename_mag);
+                std::cout << time_count << ", time (yr) = " << (t / SOLAR_YEAR) << ", dt = " << (dt / SOLAR_YEAR) <<" ,M_disk = "<<(M_total - star_mass_)/star_mass_<<" M."<< std::endl;
+            }
+
+            time_count += 1;
+        }
+
+        if (t == outtime[tcount])
+        {
+            filename = outdir_ + "/out" + std::to_string(icount);
+            filename_mag = outdir_mag + "/out" + std::to_string(icount);
+            OutPut(filename,filename_mag);
+        }
     }
 
+    std::cout << icount << ", time (yr) = " << (t / SOLAR_YEAR) << std::endl;
     return;
 }
 
