@@ -2916,7 +2916,7 @@ void DustDisk::UpdateDustDiskFragOn()
             // }
             // dt = std::min(dt,dt_grow);
 
-            const double DT_DUST_REL_MASS = 1.0e-5;
+            const double DT_DUST_REL_MASS = 1.0e-10;
             double dt_dust = 1.0e100;
             if (!no_dust_ && (use_full_implicit_coag_ || use_implicit_coag_))
             {
@@ -2944,11 +2944,18 @@ void DustDisk::UpdateDustDiskFragOn()
                         const double sig_min_cell = DT_DUST_REL_MASS * sig_cell;
                         for (int j = 0; j < nbin; ++j)
                         {
+                            // const double sig = sigmad_active[i][j];
+                            // if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
+                            // const double F = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
+                            //                                          : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
+                            // if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
                             const double sig = sigmad_active[i][j];
                             if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
-                            const double F = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
+                            const double F_coag = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
                                                                      : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
-                            if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
+                            // if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
+                            const double S_tot = F_coag + dNdt_rd[i][j];
+                            if (S_tot < 0.0) dt_dust = std::min(dt_dust, sig/(-S_tot));
                         }
                     }
                 }
