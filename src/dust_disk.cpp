@@ -2826,7 +2826,7 @@ void DustDisk::UpdateDustDiskFragOn()
             if(on_thermal_ == true){
                 eng.SetDiskParameter(r_cen_,sigmag_,T_,T_irr,T_irr4,Omega_,dsigmagdt_w,alpha_MRI,alpha_phiz);
                 eng.SetMagneticField(B_,dB_dr_,eta_total);
-                // dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
+                dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
                 eng.GetTemperature(T_);
                 // eng.GetTemperature_Initialization(T_);
             }
@@ -2918,48 +2918,43 @@ void DustDisk::UpdateDustDiskFragOn()
 
             const double DT_DUST_REL_MASS = 1.0e-10;
             double dt_dust = 1.0e100;
-            if (!no_dust_ && (use_full_implicit_coag_ || use_implicit_coag_))
-            {
-                #pragma omp parallel reduction(min:dt_dust)
-                {
-                    DoubleVector G_t, L_t;
-                    DoubleMatrix J_t;
-                    if (use_full_implicit_coag_)
-                    {
-                        G_t.assign(nbin, 0.0);
-                        L_t.assign(nbin, 0.0);
-                        J_t.assign(nbin, DoubleVector(nbin, 0.0));
-                    }
+            // if (!no_dust_ && (use_full_implicit_coag_ || use_implicit_coag_))
+            // {
+            //     #pragma omp parallel reduction(min:dt_dust)
+            //     {
+            //         DoubleVector G_t, L_t;
+            //         DoubleMatrix J_t;
+            //         if (use_full_implicit_coag_)
+            //         {
+            //             G_t.assign(nbin, 0.0);
+            //             L_t.assign(nbin, 0.0);
+            //             J_t.assign(nbin, DoubleVector(nbin, 0.0));
+            //         }
 
-                    #pragma omp for schedule(dynamic, 4)
-                    for (int i = nr_s; i < nr_e; ++i)
-                    {
-                        if (sigmag_[i] <= 1.0e-4) continue;
-                        if (use_full_implicit_coag_)
-                        {
-                            CoagulateChangeRateFragmentation_FullImplicit_Cell(i, sigmad_active, G_t, L_t, J_t);
-                        }
-                        double sig_cell = 0.0;
-                        for (int j = 0; j < nbin; ++j) sig_cell += sigmad_active[i][j];
-                        const double sig_min_cell = DT_DUST_REL_MASS * sig_cell;
-                        for (int j = 0; j < nbin; ++j)
-                        {
-                            // const double sig = sigmad_active[i][j];
-                            // if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
-                            // const double F = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
-                            //                                          : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
-                            // if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
-                            const double sig = sigmad_active[i][j];
-                            if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
-                            const double F_coag = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
-                                                                     : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
-                            // if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
-                            const double S_tot = F_coag + dNdt_rd[i][j];
-                            if (S_tot < 0.0) dt_dust = std::min(dt_dust, sig/(-S_tot));
-                        }
-                    }
-                }
-            }
+            //         #pragma omp for schedule(dynamic, 4)
+            //         for (int i = nr_s; i < nr_e; ++i)
+            //         {
+            //             if (sigmag_[i] <= 1.0e-4) continue;
+            //             if (use_full_implicit_coag_)
+            //             {
+            //                 CoagulateChangeRateFragmentation_FullImplicit_Cell(i, sigmad_active, G_t, L_t, J_t);
+            //             }
+            //             double sig_cell = 0.0;
+            //             for (int j = 0; j < nbin; ++j) sig_cell += sigmad_active[i][j];
+            //             const double sig_min_cell = DT_DUST_REL_MASS * sig_cell;
+            //             for (int j = 0; j < nbin; ++j)
+            //             {
+            //                 const double sig = sigmad_active[i][j];
+            //                 if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
+            //                 const double F_coag = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
+            //                                                          : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
+            //                 // if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
+            //                 const double S_tot = F_coag + dNdt_rd[i][j];
+            //                 if (S_tot < 0.0) dt_dust = std::min(dt_dust, sig/(-S_tot));
+            //             }
+            //         }
+            //     }
+            // }
             dt = std::min(dt, dt_dust);
 
             dt = cfl_ * std :: min(dt,t_mag);
