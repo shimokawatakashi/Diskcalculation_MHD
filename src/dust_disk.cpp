@@ -2826,7 +2826,7 @@ void DustDisk::UpdateDustDiskFragOn()
             if(on_thermal_ == true){
                 eng.SetDiskParameter(r_cen_,sigmag_,T_,T_irr,T_irr4,Omega_,dsigmagdt_w,alpha_MRI,alpha_phiz);
                 eng.SetMagneticField(B_,dB_dr_,eta_total);
-                dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
+                // dt_Esrc = eng.Calculate_Dt(vg_r_,r_bod_,inv_vol_);
                 eng.GetTemperature(T_);
                 // eng.GetTemperature_Initialization(T_);
             }
@@ -2847,11 +2847,6 @@ void DustDisk::UpdateDustDiskFragOn()
                     }
                 }
             }
-
-            // for(int i=nr_s;i<nr_e;i++){
-            //     std :: cout <<std :: scientific<< sigmad_tot_[i]<<" "<<sigmad_[i][0]<<" "<<sigmad_vapor[i]<<std :: endl;
-            // }
-            // exit(1);
 
             for (int i = nr_s; i < nr_e; ++i)
             { // loop for disk radius
@@ -2899,6 +2894,17 @@ void DustDisk::UpdateDustDiskFragOn()
             dt = std :: min(dt_Esrc,dt);
             dt = std :: min(dt_gain_global, dt);
 
+            // dt from the net coagulation/fragmentation rate (DustPy-like):
+            //   F_k = Gain_k - sigma_k*LossRate_k ,
+            //   dt_dust = min sigma_k/|F_k| over bins with F_k < 0 and
+            //   sigma_k > max(sigmad_floor_, DT_DUST_REL_MASS * Sigma_d,cell).
+            // Bins carrying < DT_DUST_REL_MASS of the cell's (solid) dust mass are ignored:
+            // for a nearly empty bin sigma_k/|F_k| ~ 1/LossRate_k regardless of sigma_k,
+            // so it would set dt without affecting the mass budget.
+            // Full implicit: F_k from the same cell routine the solver uses (Jacobian unused here).
+            // Semi-implicit: F_k from Gain_coag/LossRate_coag computed above.
+            // Cells whose gas is at the floor (1e-4 g/cm^2) are skipped.
+
             // double dt_grow = 1.0e100;
             // for (int i = nr_s; i < nr_e; ++i) {
             //     // skip cells whose gas is at the floor (1e-4 g/cm^2): eps there is an artifact of the floor
@@ -2909,7 +2915,46 @@ void DustDisk::UpdateDustDiskFragOn()
             //     if (eps > 0.0) dt_grow = std::min(dt_grow, 1.0/(eps*Omega_[i]));
             // }
             // dt = std::min(dt,dt_grow);
-            
+
+            const double DT_DUST_REL_MASS = 1.0e-10;
+            double dt_dust = 1.0e100;
+            if (!no_dust_ && (use_full_implicit_coag_ || use_implicit_coag_))
+            {
+                #pragma omp parallel reduction(min:dt_dust)
+                {
+                    DoubleVector G_t, L_t;
+                    DoubleMatrix J_t;
+                    if (use_full_implicit_coag_)
+                    {
+                        G_t.assign(nbin, 0.0);
+                        L_t.assign(nbin, 0.0);
+                        J_t.assign(nbin, DoubleVector(nbin, 0.0));
+                    }
+
+                    #pragma omp for schedule(dynamic, 4)
+                    for (int i = nr_s; i < nr_e; ++i)
+                    {
+                        if (sigmag_[i] <= 1.0e-4) continue;
+                        if (use_full_implicit_coag_)
+                        {
+                            CoagulateChangeRateFragmentation_FullImplicit_Cell(i, sigmad_active, G_t, L_t, J_t);
+                        }
+                        double sig_cell = 0.0;
+                        for (int j = 0; j < nbin; ++j) sig_cell += sigmad_active[i][j];
+                        const double sig_min_cell = DT_DUST_REL_MASS * sig_cell;
+                        for (int j = 0; j < nbin; ++j)
+                        {
+                            const double sig = sigmad_active[i][j];
+                            if (sig <= sigmad_floor_[i][j] || sig <= sig_min_cell) continue;
+                            const double F = use_full_implicit_coag_ ? (G_t[j] - sig*L_t[j])
+                                                                     : (Gain_coag[i][j] - sig*LossRate_coag[i][j]);
+                            if (F < 0.0) dt_dust = std::min(dt_dust, sig/(-F));
+                        }
+                    }
+                }
+            }
+            dt = std::min(dt, dt_dust);
+
             dt = cfl_ * std :: min(dt,t_mag);
 
             if (dt_tot + dt > DeltaT)
