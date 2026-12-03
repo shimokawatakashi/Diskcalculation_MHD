@@ -2916,7 +2916,7 @@ void DustDisk::UpdateDustDiskFragOn()
             // }
             // dt = std::min(dt,dt_grow);
 
-            const double DT_DUST_REL_MASS = 1.0e-10;
+            const double DT_DUST_REL_MASS = 1.0e-5;
             double dt_dust = 1.0e100;
             if (!no_dust_ && (use_full_implicit_coag_ || use_implicit_coag_))
             {
